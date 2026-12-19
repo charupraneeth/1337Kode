@@ -16,6 +16,26 @@ type Brain struct {
 	systemPrompt string
 }
 
+func extractSentence(buf *strings.Builder) (string, bool) {
+	s := buf.String()
+
+	for i := 0; i < len(s)-1; i++ {
+		if s[i] == '.' || s[i] == '!' || s[i] == '?' {
+			if s[i+1] == ' ' || s[i+1] == '\n' {
+				sentence := strings.TrimSpace(s[:i+1]) // include the punctuation
+				remainder := s[i+2:]                   // start from the letter after punctuation
+
+				buf.Reset()
+				buf.WriteString(remainder)
+
+				return sentence, true
+			}
+		}
+	}
+
+	return "", false
+}
+
 func NewBrain(question string) *Brain {
 	client := anthropic.NewClient()
 	messages := []anthropic.MessageParam{}
@@ -43,7 +63,7 @@ Stay in character as the interviewer for the whole conversation. If the candidat
 	return &Brain{aiClient: client, messages: messages, systemPrompt: systemPrompt}
 }
 
-func (b *Brain) Respond(ctx context.Context, message string) (string, error) {
+func (b *Brain) Respond(ctx context.Context, sentenceChan chan<- string, message string) (string, error) {
 	text := strings.TrimSpace(message)
 
 	if len(text) == 0 {
@@ -61,15 +81,28 @@ func (b *Brain) Respond(ctx context.Context, message string) (string, error) {
 	defer stream.Close()
 
 	newMessage := anthropic.Message{}
+
+	var buf strings.Builder
 	for stream.Next() {
 		event := stream.Current()
-		// switch eventVariant := event.AsAny().(type) {
-		// case anthropic.ContentBlockDeltaEvent:
-		// 	switch deltaVariant := eventVariant.Delta.AsAny().(type) {
-		// 	case anthropic.TextDelta:
-		// 		fmt.Print(deltaVariant.Text)
-		// 	}
-		// }
+		switch eventVariant := event.AsAny().(type) {
+		case anthropic.ContentBlockDeltaEvent:
+			switch deltaVariant := eventVariant.Delta.AsAny().(type) {
+			case anthropic.TextDelta:
+				buf.WriteString(deltaVariant.Text)
+
+				for {
+					sentence, ok := extractSentence(&buf)
+					if !ok {
+						break
+					}
+					if strings.TrimSpace(sentence) != "" {
+						sentenceChan <- sentence
+					}
+				}
+
+			}
+		}
 
 		if err := newMessage.Accumulate(event); err != nil {
 			return "", fmt.Errorf("failed to accumulate message: %w", err)
@@ -77,6 +110,9 @@ func (b *Brain) Respond(ctx context.Context, message string) (string, error) {
 	}
 	if err := stream.Err(); err != nil {
 		return "", fmt.Errorf("failed to read stream: %w", err)
+	}
+	if strings.TrimSpace(buf.String()) != "" {
+		sentenceChan <- buf.String()
 	}
 
 	b.messages = append(b.messages, userMsg, newMessage.ToParam())

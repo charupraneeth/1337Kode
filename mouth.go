@@ -60,7 +60,9 @@ func (m *Mouth) Close() {
 }
 
 func (m *Mouth) Say(text string) error {
+	done := timed("generate inside say")
 	audio := m.tts.Generate(text, m.speakerID, m.speed)
+	done()
 
 	if audio == nil || len(audio.Samples) == 0 {
 		return errors.New("failed to generate audio")

@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 )
 
 // func main() {
@@ -48,6 +49,11 @@ import (
 
 // 	<-make(chan struct{})
 // }
+
+func timed(name string) func() {
+	start := time.Now()
+	return func() { log.Printf("%s took %v", name, time.Since(start)) }
+}
 
 func main() {
 
@@ -113,18 +119,26 @@ Follow-up: Can you come up with an algorithm that is less than O(n^2) time compl
 	scanner := bufio.NewScanner(os.Stdin)
 
 	ctx := context.Background()
+	introChan := make(chan string, 8)
+	introDone := make(chan struct{})
 
+	go func() {
+		defer close(introDone)
+		for sentence := range introChan {
+			err := mouth.Say(sentence)
+			if err != nil {
+				log.Printf("failed to audio out the intro: %v", err)
+			}
+		}
+	}()
 	// Intro
-	response, err := brain.Respond(ctx, "<cue>...the candidate has just joined the call, introduce yourself and ask them to introduce as well...</cue>")
+	response, err := brain.Respond(ctx, introChan, "<cue>...the candidate has just joined the call, introduce yourself and ask them to introduce as well...</cue>")
+	fmt.Println(response)
 	if err != nil {
 		log.Fatalf("There was an error generating the intro: %v", err)
 	}
-	fmt.Println(response)
-	err = mouth.Say(response)
-
-	if err != nil {
-		log.Fatalf("failed to audio out the intro: %v", err)
-	}
+	close(introChan)
+	<-introDone
 
 	for {
 		fmt.Print("> ")
@@ -140,19 +154,30 @@ Follow-up: Can you come up with an algorithm that is less than O(n^2) time compl
 		if len(text) == 0 {
 			continue
 		}
-		response, err := brain.Respond(ctx, text)
+		sentenceChan := make(chan string, 8)
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+			for sentence := range sentenceChan {
+				err := mouth.Say(sentence)
+				if err != nil {
+					log.Printf("failed to audio out the response: %v", err)
+				}
+			}
+		}()
+
+		response, err := brain.Respond(ctx, sentenceChan, text)
 		if err != nil {
 			log.Println("There was an error while responding, try again: ", err)
+			close(sentenceChan)
+			<-done
 			continue
 		}
 		fmt.Println(response)
 
-		err = mouth.Say(response)
-
-		if err != nil {
-			log.Fatalf("failed to audio out the response: %v", err)
-		}
-
+		close(sentenceChan)
+		<-done
 	}
 
 	err = scanner.Err()

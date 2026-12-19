@@ -124,12 +124,7 @@ Follow-up: Can you come up with an algorithm that is less than O(n^2) time compl
 
 	go func() {
 		defer close(introDone)
-		for sentence := range introChan {
-			err := mouth.Say(sentence)
-			if err != nil {
-				log.Printf("failed to audio out the intro: %v", err)
-			}
-		}
+		mouth.Speak(introChan)
 	}()
 	// Intro
 	response, err := brain.Respond(ctx, introChan, "<cue>...the candidate has just joined the call, introduce yourself and ask them to introduce as well...</cue>")
@@ -159,12 +154,7 @@ Follow-up: Can you come up with an algorithm that is less than O(n^2) time compl
 
 		go func() {
 			defer close(done)
-			for sentence := range sentenceChan {
-				err := mouth.Say(sentence)
-				if err != nil {
-					log.Printf("failed to audio out the response: %v", err)
-				}
-			}
+			mouth.Speak(sentenceChan)
 		}()
 
 		response, err := brain.Respond(ctx, sentenceChan, text)

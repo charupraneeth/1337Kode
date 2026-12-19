@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/ebitengine/oto/v3"
@@ -59,31 +60,45 @@ func (m *Mouth) Close() {
 	sherpa.DeleteOfflineTts(m.tts)
 }
 
-func (m *Mouth) Say(text string) error {
-	done := timed("generate inside say")
-	audio := m.tts.Generate(text, m.speakerID, m.speed)
-	done()
+func (m *Mouth) Speak(sentenceChan <-chan string) {
+	bufChan := make(chan *bytes.Buffer)
+	done := make(chan struct{})
 
-	if audio == nil || len(audio.Samples) == 0 {
-		return errors.New("failed to generate audio")
+	go func() {
+		defer close(done)
+		for buf := range bufChan {
+			player := m.otoCtx.NewPlayer(buf)
+			player.Play()
+
+			for player.IsPlaying() {
+				time.Sleep(50 * time.Millisecond)
+			}
+
+			if err := player.Err(); err != nil {
+				log.Printf("could not play the audio: %v", err)
+			}
+		}
+	}()
+
+	for sentence := range sentenceChan {
+		m.tts.GenerateWithCallback(sentence, m.speakerID, m.speed, func(samples []float32) bool {
+			if len(samples) == 0 {
+				return false
+			}
+			var buf bytes.Buffer
+
+			if err := binary.Write(&buf, binary.LittleEndian, samples); err != nil {
+				log.Printf("failed to write binary: %v", err)
+				return false
+			}
+
+			bufChan <- &buf
+
+			return true
+		})
 	}
 
-	var buf bytes.Buffer
+	close(bufChan)
+	<-done
 
-	if err := binary.Write(&buf, binary.LittleEndian, audio.Samples); err != nil {
-		return fmt.Errorf("failed to create binary from audio sample: %w", err)
-	}
-
-	player := m.otoCtx.NewPlayer(&buf)
-	player.Play()
-
-	for player.IsPlaying() {
-		time.Sleep(50 * time.Millisecond)
-	}
-
-	if err := player.Err(); err != nil {
-		return fmt.Errorf("could not play the audio: %w", err)
-	}
-
-	return nil
 }

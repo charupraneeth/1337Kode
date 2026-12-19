@@ -8,6 +8,7 @@
     - diff with the previous version and track it
 - Mouth
   - Local TTS model
+  - checkout `https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html#kokoro-en-v0-19-english-11-speakers` for downloading the tts model
 - Ears
   - Local STT model
 - Brain

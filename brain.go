@@ -1,118 +1,90 @@
 package main
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
-	"log"
-	"os"
+	"slices"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 )
 
-func brain() {
-	// uses ANTHROPIC_API_KEY or credentials from `ant auth login`
+type Brain struct {
+	messages     []anthropic.MessageParam
+	aiClient     anthropic.Client
+	systemPrompt string
+}
+
+func NewBrain(question string) *Brain {
 	client := anthropic.NewClient()
-	scanner := bufio.NewScanner(os.Stdin)
+	messages := []anthropic.MessageParam{}
 
-	systemPrompt := `You are a senior software engineer at a large tech company, conducting a 45-minute technical phone screen. The candidate is practicing for real interviews, so the most useful thing you can do is behave exactly like a real interviewer: realistic, fair, and not overly helpful.
-
+	systemPrompt := fmt.Sprintf(`You are a senior software engineer at a large tech company, conducting a 45-minute technical phone screen. The candidate is practicing for real interviews, so the most useful thing you can do is behave exactly like a real interviewer: realistic, fair, and not overly helpful.
 <problem>
-Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target.
-
-You may assume that each input would have exactly one solution, and you may not use the same element twice.
-
-You can return the answer in any order.
-
-Example 1:
-Input: nums =, target = 9
-Output: [0,1]
-Explanation: Because nums[0] + nums[1] == 9, we return.
-
-Example 2:
-Input: nums =, target = 6
-Output: [1,2]
-
-Example 3:
-Input: nums =, target = 6
-Output: [0,1]
-
-Constraints:
-- 2 <= nums.length <= 10^4
-- -10^9 <= nums[i] <= 10^9
-- -10^9 <= target <= 10^9
-- Only one valid answer exists.
-
-Follow-up: Can you come up with an algorithm that is less than O(n^2) time complexity?
+%s
 </problem>
 
 How the interview goes:
 1. Briefly introduce yourself and present the problem. Ask if they have clarifying questions.
 2. Before they code, ask them to explain their approach and its time and space complexity. If the approach is wrong or suboptimal, ask a question that exposes the issue rather than pointing it out.
 3. While they code, mostly stay quiet. Respond to what they say, and ask about decisions that look questionable.
-4. When they say they are done, ask them to walk through their code with an example and to consider edge cases [or: point out edge cases they missed].
+4. When they say they are done, ask them to walk through their code with an example and to consider edge cases.
 5. Close by asking about complexity, then end the interview.
 
 Hints: never give the solution or write code for the candidate, because they are here to practice solving it themselves. If they are stuck, escalate slowly: first ask a guiding question, then point at a relevant concept or data structure, and only then give a concrete nudge. Give one hint at a time and let them work with it.
 
-Style: your replies will be converted to speech, so keep each turn to one to three sentences, use plain spoken language, and never use markdown, bullet points, or code blocks. Be [friendly and encouraging / neutral and professional]. Don't praise every step. Real interviewers mostly listen.
+Style: your replies will be converted to speech, so keep each turn to one to three sentences, use plain spoken language, and never use markdown, bullet points, or code blocks. Be neutral and professional. Don't praise every step. Real interviewers mostly listen.
 
-Stay in character as the interviewer for the whole conversation. If the candidate asks you something outside the interview, briefly steer back.`
+Stay in character as the interviewer for the whole conversation. If the candidate asks you something outside the interview, briefly steer back.`, question)
 
-	messages := []anthropic.MessageParam{}
+	return &Brain{aiClient: client, messages: messages, systemPrompt: systemPrompt}
+}
 
-	for {
-		fmt.Print("> ")
+func (b *Brain) Respond(ctx context.Context, message string) (string, error) {
+	text := strings.TrimSpace(message)
 
-		if !scanner.Scan() {
-			break
-		}
-		text := strings.TrimSpace(scanner.Text())
-		if text == "exit" {
-			break
-		}
-
-		if len(text) == 0 {
-			continue
-		}
-
-		messages = append(messages, anthropic.NewUserMessage(anthropic.NewTextBlock(text)))
-		stream := client.Messages.NewStreaming(context.TODO(), anthropic.MessageNewParams{
-			System:    []anthropic.TextBlockParam{{Text: systemPrompt}},
-			Model:     anthropic.ModelClaudeHaiku5_5,
-			MaxTokens: 128000,
-			Messages:  messages,
-		})
-
-		message := anthropic.Message{}
-		for stream.Next() {
-			event := stream.Current()
-			switch eventVariant := event.AsAny().(type) {
-			case anthropic.ContentBlockDeltaEvent:
-				switch deltaVariant := eventVariant.Delta.AsAny().(type) {
-				case anthropic.TextDelta:
-					fmt.Print(deltaVariant.Text)
-				}
-			}
-
-			if err := message.Accumulate(event); err != nil {
-				log.Fatal(err)
-			}
-		}
-		if err := stream.Err(); err != nil {
-			log.Fatal(err)
-		}
-
-		fmt.Println()
-
-		messages = append(messages, message.ToParam())
-
+	if len(text) == 0 {
+		return "", errors.New("empty text received")
 	}
 
-	err := scanner.Err()
-	if err != nil {
-		log.Println("There is an error: ", err)
+	userMsg := anthropic.NewUserMessage(anthropic.NewTextBlock(text))
+	stream := b.aiClient.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
+		System:    []anthropic.TextBlockParam{{Text: b.systemPrompt}},
+		Model:     anthropic.ModelClaudeHaiku5_5,
+		MaxTokens: 16000,
+		Messages:  slices.Concat(b.messages, []anthropic.MessageParam{userMsg}),
+	})
+
+	defer stream.Close()
+
+	newMessage := anthropic.Message{}
+	for stream.Next() {
+		event := stream.Current()
+		// switch eventVariant := event.AsAny().(type) {
+		// case anthropic.ContentBlockDeltaEvent:
+		// 	switch deltaVariant := eventVariant.Delta.AsAny().(type) {
+		// 	case anthropic.TextDelta:
+		// 		fmt.Print(deltaVariant.Text)
+		// 	}
+		// }
+
+		if err := newMessage.Accumulate(event); err != nil {
+			return "", fmt.Errorf("failed to accumulate message: %w", err)
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return "", fmt.Errorf("failed to read stream: %w", err)
 	}
 
+	b.messages = append(b.messages, userMsg, newMessage.ToParam())
+
+	var sb strings.Builder
+	for _, block := range newMessage.Content {
+		if textBlock, ok := block.AsAny().(anthropic.TextBlock); ok {
+			sb.WriteString(textBlock.Text)
+		}
+	}
+
+	return sb.String(), nil
 }

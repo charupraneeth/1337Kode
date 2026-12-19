@@ -119,21 +119,28 @@ Follow-up: Can you come up with an algorithm that is less than O(n^2) time compl
 	scanner := bufio.NewScanner(os.Stdin)
 
 	ctx := context.Background()
-	introChan := make(chan string, 8)
-	introDone := make(chan struct{})
 
-	go func() {
-		defer close(introDone)
-		mouth.Speak(introChan)
-	}()
+	respond := func(input string) error {
+		sentences := make(chan string, 8)
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+			mouth.Speak(sentences)
+		}()
+
+		response, err := brain.Respond(ctx, sentences, input)
+		fmt.Println(response)
+		close(sentences)
+		<-done
+
+		return err
+	}
+
 	// Intro
-	response, err := brain.Respond(ctx, introChan, "<cue>...the candidate has just joined the call, introduce yourself and ask them to introduce as well...</cue>")
-	fmt.Println(response)
-	if err != nil {
+	if err := respond("<cue>...the candidate has just joined the call, introduce yourself and ask them to introduce as well...</cue>"); err != nil {
 		log.Fatalf("There was an error generating the intro: %v", err)
 	}
-	close(introChan)
-	<-introDone
 
 	for {
 		fmt.Print("> ")
@@ -149,25 +156,11 @@ Follow-up: Can you come up with an algorithm that is less than O(n^2) time compl
 		if len(text) == 0 {
 			continue
 		}
-		sentenceChan := make(chan string, 8)
-		done := make(chan struct{})
 
-		go func() {
-			defer close(done)
-			mouth.Speak(sentenceChan)
-		}()
-
-		response, err := brain.Respond(ctx, sentenceChan, text)
-		if err != nil {
+		if err := respond(text); err != nil {
 			log.Println("There was an error while responding, try again: ", err)
-			close(sentenceChan)
-			<-done
-			continue
-		}
-		fmt.Println(response)
 
-		close(sentenceChan)
-		<-done
+		}
 	}
 
 	err = scanner.Err()

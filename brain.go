@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ type Brain struct {
 	messages     []anthropic.MessageParam
 	aiClient     anthropic.Client
 	systemPrompt string
+	lastCode     []byte
 }
 
 func extractSentence(buf *strings.Builder) (string, bool) {
@@ -56,6 +58,8 @@ Hints: never give the solution or write code for the candidate, because they are
 
 Cues: messages in <cue> tags are stage directions, not the candidate speaking, respond as an interviewer would in the situation.
 
+Code: contents in <code> tags are code written by the candidate, it would initially contain the problem's starter code, this is code you the interviewer would see on the candidate screen. Comment only when it's relevant, or when the candidate asks, and never line by line.
+
 Style: your replies will be converted to speech, so keep each turn to one to three sentences, use plain spoken language, and never use markdown, bullet points, or code blocks. Be neutral and professional. Don't praise every step. Real interviewers mostly listen.
 
 Stay in character as the interviewer for the whole conversation. If the candidate asks you something outside the interview, briefly steer back.`, question)
@@ -63,14 +67,21 @@ Stay in character as the interviewer for the whole conversation. If the candidat
 	return &Brain{aiClient: client, messages: messages, systemPrompt: systemPrompt}
 }
 
-func (b *Brain) Respond(ctx context.Context, sentenceChan chan<- string, message string) (string, error) {
+func (b *Brain) Respond(ctx context.Context, sentenceChan chan<- string, message string, code []byte) (string, error) {
 	text := strings.TrimSpace(message)
 
 	if len(text) == 0 {
 		return "", errors.New("empty text received")
 	}
 
-	userMsg := anthropic.NewUserMessage(anthropic.NewTextBlock(text))
+	var blocks []anthropic.ContentBlockParamUnion
+
+	if !bytes.Equal(code, b.lastCode) && len(strings.TrimSpace(string(code))) != 0 {
+		blocks = append(blocks, anthropic.NewTextBlock("<code>"+string(code)+"</code>"))
+	}
+	blocks = append(blocks, anthropic.NewTextBlock(text))
+
+	userMsg := anthropic.NewUserMessage(blocks...)
 	stream := b.aiClient.Messages.NewStreaming(ctx, anthropic.MessageNewParams{
 		System:    []anthropic.TextBlockParam{{Text: b.systemPrompt}},
 		Model:     anthropic.ModelClaudeHaiku5_5,
@@ -123,6 +134,8 @@ func (b *Brain) Respond(ctx context.Context, sentenceChan chan<- string, message
 			sb.WriteString(textBlock.Text)
 		}
 	}
+
+	b.lastCode = code
 
 	return sb.String(), nil
 }

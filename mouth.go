@@ -19,14 +19,16 @@ type Mouth struct {
 	speed     float32
 }
 
+const kokoroPath = "./kokoro-en-v0_19"
+
 func NewMouth() (*Mouth, error) {
 	config := sherpa.OfflineTtsConfig{
 		Model: sherpa.OfflineTtsModelConfig{
 			Kokoro: sherpa.OfflineTtsKokoroModelConfig{
-				Model:   "./kokoro-en-v0_19/model.onnx",
-				Voices:  "./kokoro-en-v0_19/voices.bin",
-				Tokens:  "./kokoro-en-v0_19/tokens.txt",
-				DataDir: "./kokoro-en-v0_19/espeak-ng-data",
+				Model:   kokoroPath + "/model.onnx",
+				Voices:  kokoroPath + "/voices.bin",
+				Tokens:  kokoroPath + "/tokens.txt",
+				DataDir: kokoroPath + "/espeak-ng-data",
 			},
 			NumThreads: 4,
 			Debug:      0,

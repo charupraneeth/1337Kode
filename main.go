@@ -124,12 +124,17 @@ Follow-up: Can you come up with an algorithm that is less than O(n^2) time compl
 		sentences := make(chan string, 8)
 		done := make(chan struct{})
 
+		codeBytes, err := os.ReadFile("./tmp/main.js")
+		if err != nil {
+			log.Printf("error reading code file contents: %v", err)
+		}
+
 		go func() {
 			defer close(done)
 			mouth.Speak(sentences)
 		}()
 
-		response, err := brain.Respond(ctx, sentences, input)
+		response, err := brain.Respond(ctx, sentences, input, codeBytes)
 		fmt.Println(response)
 		close(sentences)
 		<-done
